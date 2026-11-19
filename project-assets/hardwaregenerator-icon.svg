@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+<title id="title">HardwareGenerator</title><desc id="desc">以电路走线构成的 H，嵌入芯片与生成节点。</desc>
+<rect x="16" y="16" width="480" height="480" rx="112" fill="#102C36"/>
+<rect x="96" y="96" width="320" height="320" rx="68" fill="#153D48" stroke="#2C5860" stroke-width="3"/>
+<g fill="none" stroke="#6BE4B1" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+<path d="M166 158v196M346 158v196M166 256h180"/>
+</g>
+<rect x="216" y="216" width="80" height="80" rx="18" fill="#102C36" stroke="#6BE4B1" stroke-width="10"/>
+<path d="m257 234-18 25h15l-3 19 23-29h-17z" fill="#F6C76B"/>
+<g fill="#F6C76B"><circle cx="166" cy="158" r="13"/><circle cx="346" cy="354" r="13"/></g>
+</svg>
