@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>HardwareGenerator｜客户体验</title>
+<style>
+:root{color-scheme:light;--paper:#f6f4ee;--ink:#142622;--muted:#485d55;--line:#cbd5cd;--green:#126247}*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:990px;margin:auto;padding:32px 22px 64px}header{padding:12px 0 30px;border-top:5px solid var(--green)}.eyebrow{font-size:.84rem;color:var(--green);font-weight:700;letter-spacing:.08em}h1{margin:5px 0 7px;font-size:clamp(2rem,6vw,3.4rem);line-height:1.15}h2{line-height:1.3;margin:.3em 0}p{margin:.65em 0}.muted{color:var(--muted)}nav{display:flex;flex-wrap:wrap;gap:9px;margin:0 0 15px}button,a.action{border:1px solid var(--green);background:white;color:var(--green);padding:8px 13px;border-radius:5px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}button[aria-pressed=true],a.primary{background:var(--green);color:#fff}button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #c5742b;outline-offset:3px}.step{border:1px solid var(--line);padding:clamp(16px,4vw,30px);background:#fff}.step[hidden]{display:none}.prompt{border-left:4px solid var(--green);background:#f1f6f2;padding:12px 15px;margin:16px 0}.flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-weight:700;color:var(--green);margin:12px 0}.flow span{border:1px solid var(--line);padding:5px 10px;background:#f7faf7}.art{margin:12px 0;background:#fff;border:1px solid var(--line)}.art img{width:100%;object-fit:contain;display:block;max-height:500px}.art figcaption{padding:8px 12px;color:var(--muted);border-top:1px solid var(--line)}.controls{display:flex;flex-wrap:wrap;gap:8px}.ledger{margin-top:28px;display:grid;grid-template-columns:minmax(118px,1fr) 3fr;border-top:1px solid var(--line)}.ledger dt,.ledger dd{border-bottom:1px solid var(--line);padding:11px 0;margin:0}.ledger dt{font-weight:700;padding-right:12px}textarea{width:100%;padding:10px;font:inherit;border:1px solid var(--line);margin:10px 0;border-radius:4px}.foot{font-size:.9rem;margin-top:28px}@media(max-width:500px){main{padding:22px 14px 48px}.ledger{grid-template-columns:1fr}.ledger dt{border:0;padding-bottom:0}}
+</style>
+<main>
+<header><p class="eyebrow">HARDWAREGENERATOR / 客户体验</p><h1>把画好的电路拼成一张新图</h1><p>先看一句需求，再看系统找了哪两块电路，最后打开实际生成的工程。</p><p class="muted"><strong>在线体验：</strong>下面展示的是一次已经完成的真实运行。体验页不会连接工程后端，不会重新画图，也不会上传反馈。</p></header>
+<nav aria-label="体验步骤">
+<button type="button" data-step="need" aria-pressed="true">01 看需求</button>
+<button type="button" data-step="parts" aria-pressed="false">02 看选用的电路</button>
+<button type="button" data-step="result" aria-pressed="false">03 看生成结果</button>
+<button type="button" data-step="feedback" aria-pressed="false">04 留反馈</button>
+</nav>
+<section class="step" id="need"><h2>从一句话开始</h2><div class="prompt">把已有的 A、B 两个滤波电路串起来：A 的输出接 B 的输入，两个电路共用地线。这次先出原理图，不做电路板。</div><p>这个例子里，系统按指定的接法组合两份已画好的电路。不是让它从一张空白纸开始重画。</p><button type="button" data-step="parts">下一步：看看复用了什么 →</button></section>
+<section class="step" id="parts" hidden><h2>两份已有电路，内部不重画</h2><div class="flow"><span>滤波电路 A</span> → <span>滤波电路 B</span></div><p>两份电路功能相同，用的元器件数值不同。系统先只读查资料，再取出单独登记的两份原图。</p><div class="controls" aria-label="切换电路原图"><button type="button" data-art="a" aria-pressed="true">看 A 的电路图</button><button type="button" data-art="b" aria-pressed="false">看 B 的电路图</button></div><figure class="art"><img id="part-image" src="assets/module-a.svg" alt="实际工程中的 A 子图"><figcaption id="part-caption">A 子图 · 实际工程导出</figcaption></figure><button type="button" data-step="result">下一步：打开组合结果 →</button></section>
+<section class="step" id="result" hidden><h2>系统只把它们接起来</h2><p>这张总图和下面的可编辑文件来自同一次运行。工具检查了图上的连线和一些基本规则，这个样例没有发现违规。</p><figure class="art"><img src="assets/schematic.svg" alt="实际总图：A 的输出接 B 的输入，两者共地"><figcaption>实际总图 · 检查通过不等于实物可用。</figcaption></figure><div class="controls"><a class="action primary" href="HardwareGenerator-可编辑示例.zip" download>下载三张可编辑图</a><a class="action" href="客户进展汇报.txt" download>下载简版汇报</a></div><p class="muted">工程解压后，用 KiCad 打开 <code>Composition.kicad_sch</code>；另外两张图要放在同一文件夹。</p></section>
+<section class="step" id="feedback" hidden><h2>你希望下一次演示什么？</h2><label for="note">写下你的使用场景或想调整的地方：</label><textarea id="note" rows="5" placeholder="比如：希望下次看到按键和指示灯怎么连起来。"></textarea><button type="button" id="save-note">保存反馈为文本</button><p class="muted" id="note-status" role="status">反馈不上传。保存后可自行发回给项目联系人。</p></section>
+<dl class="ledger"><dt>现在能做</dt><dd>在已验证的范围内，找出已有电路，按要求连接，生成可编辑图，做基础检查并下载。</dd><dt>已经完成</dt><dd>两个真实滤波电路已拼接成功。另一组滤波器对比也做过回归确认。</dd><dt>目前在做</dt><dd>核实这两块电路在不同输入和负载下是否合适，并补齐组合后做板前需要的依据。</dd><dt>暂时不能</dt><dd>不能保证任意电路都能自动设计，也不能把当前组合图直接拿去打板。组合板和实物未验证。</dd></dl>
+<p class="foot muted">版本：2026-11-22 客户在线体验 · 当前是范围有限的演示交付，不是可生产设计。</p>
+</main>
+<script>
+const nav = [...document.querySelectorAll("nav [data-step]")];
+function openStep(step){document.querySelectorAll(".step").forEach(node=>node.hidden=node.id!==step);nav.forEach(node=>node.setAttribute("aria-pressed",String(node.dataset.step===step)));}
+document.querySelectorAll("[data-step]").forEach(btn=>btn.addEventListener("click",()=>openStep(btn.dataset.step)));
+document.querySelectorAll("[data-art]").forEach(btn=>btn.addEventListener("click",()=>{
+  const k=btn.dataset.art, name=k.toUpperCase();
+  document.querySelectorAll("[data-art]").forEach(el=>el.setAttribute("aria-pressed",String(el===btn)));
+  const img=document.getElementById("part-image");
+  img.src="assets/module-"+k+".svg";img.alt="实际工程中的 "+name+" 子图";
+  document.getElementById("part-caption").textContent=name+" 子图 · 实际工程导出";
+}));
+document.getElementById("save-note").addEventListener("click",()=>{
+  const text=document.getElementById("note").value.trim(), status=document.getElementById("note-status");
+  if(!text){status.textContent="先写一点你想反馈的内容。";return;}
+  const a=document.createElement("a"),url=URL.createObjectURL(new Blob(["\uFEFFHardwareGenerator 客户反馈\r\n\r\n",text],{type:"text/plain;charset=utf-8"}));
+  a.href=url;a.download="HardwareGenerator-客户反馈.txt";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent="已开始保存到下载目录，没有发送。";
+});
+</script>
+</html>
