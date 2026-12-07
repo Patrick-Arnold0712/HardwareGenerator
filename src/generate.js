@@ -192,7 +192,13 @@ function matchTemplates(input) {
   return hits;
 }
 
+const { templateRequirementIssue, requirementAdmission } = require('./template-requirements.js');
+const { check: checkFixedPreviewParity } = require('./fixed-preview-parity.js');
+const { checkFixedMaterial } = require('./fixed-preview-material.js');
+
 function selectTemplate(input, explicitId) {
+  const issue = templateRequirementIssue(input, explicitId);
+  if (issue) throw new UserError(issue.message);
   if (explicitId) {
     const template = TEMPLATES[explicitId];
     if (!template) throw new UserError(`未知模板：${explicitId}\n使用 --template list 查看可用模板。`);
@@ -568,32 +574,10 @@ function manifestArg(value, packageDir) {
   return value;
 }
 
-function psQuote(value) {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
-
 function createZip(packageDir, zipPath) {
-  if (process.platform === 'win32') {
-    const command = `Compress-Archive -LiteralPath ${psQuote(packageDir)} -DestinationPath ${psQuote(zipPath)} -Force`;
-    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
-      encoding: 'utf8'
-    });
-    if (result.error) throw result.error;
-    if (result.status !== 0) {
-      throw new Error(`创建 ZIP 失败：${result.stderr || result.stdout}`);
-    }
-    return;
-  }
-
-  const result = spawnSync('tar', ['-a', '-c', '-f', zipPath, '-C', path.dirname(packageDir), path.basename(packageDir)], {
-    encoding: 'utf8'
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`创建 ZIP 失败：${result.stderr || result.stdout}`);
-  }
+  // One implementation for both platforms avoids host archive tools and their default caches.
+  require('./preview-zip.js').writePreviewZip(packageDir, listFiles(packageDir), zipPath);
 }
-
 function generate(opts, cwd) {
   if (opts.help) {
     printHelp();
@@ -634,6 +618,7 @@ function generate(opts, cwd) {
   const enrich = applyParts(path.join(packageDir, 'sch', 'Schematic1', 'P1.esch2'), partsFor(template.id));
   runUpstream('validate.js', ['--dir', packageDir], logs);
   runUpstream('cleanup.js', ['--dir', packageDir], logs);
+  const folderShape = require('./native-folder-shape.js').normalizeFolder(packageDir);
   runUpstream('validate.js', ['--dir', packageDir], logs);
 
   const bomPath = path.join(packageDir, 'BOM.csv');
@@ -641,11 +626,18 @@ function generate(opts, cwd) {
   writeUtf8(bomPath, buildBom(template.id));
   writeUtf8(readmePath, createPackageReadme(projectName, template, input));
 
+  const fixedPreviewParity = checkFixedPreviewParity(packageDir, template.expected);
+  if (fixedPreviewParity.status !== 'MATCH_FIXED_PARITY') {
+    writeUtf8(path.join(outDir, projectName + '-content-check.failed.json'), JSON.stringify(fixedPreviewParity, null, 2));
+    throw new UserError('固定模板图板检查未通过：' + fixedPreviewParity.status + '；未生成交付 ZIP。');
+  }
+  const fixedMaterial = checkFixedMaterial(packageDir, partsFor(template.id), buildBom(template.id));
+  if (fixedMaterial.status !== 'MATCH_FIXED_MATERIAL') {
+    writeUtf8(path.join(outDir, projectName + '-material-check.failed.json'), JSON.stringify(fixedMaterial, null, 2));
+    throw new UserError('固定模板物料检查未通过：' + fixedMaterial.status + '；未生成交付 ZIP。');
+  }
   const manifestPath = path.join(packageDir, 'manifest.json');
-  // 哈希清单只覆盖"产物"，不覆盖会引用自身的元数据文件：
-  // - manifest.json 无法包含自己的哈希（自引用）；
-  // - verification.json 同理，它记录的是产物哈希。
-  // 这两个文件的存在与作用在 README 中说明，避免让人误以为清单漏了东西。
+  // 业务产物清单与生成报告分开绑定，避免报告引用自身。
   const payloadFiles = listFiles(packageDir);
   const payloadArtifacts = artifactEntries(packageDir, payloadFiles);
   const manifest = {
@@ -656,13 +648,17 @@ function generate(opts, cwd) {
     requirementText: template.requirementText,
     verification: template.expected,
     input,
+    requirementAdmission: requirementAdmission(input, template.id),
+    fixedPreviewParity,
+    fixedMaterial,
+    folderShape,
     projectName,
     generatedAt: new Date().toISOString(),
     upstream: UPSTREAM,
     projectIndex: `${projectName}.eprj3`,
     artifacts: payloadArtifacts,
     artifactScope: 'payload',
-    artifactScopeNote: '不含 manifest.json 与 verification.json：这两个文件记录的是产物哈希，无法包含自身。',
+    artifactScopeNote: 'artifacts 只含业务产物；verification.json 由 verificationReport 单独绑定，manifest.json 由交付回执绑定。',
     operations: logs.map((entry) => ({
       script: entry.script,
       args: entry.args.map((arg) => manifestArg(arg, packageDir)),
@@ -678,8 +674,6 @@ function generate(opts, cwd) {
       '需要在 EasyEDA Pro V4.1+ 中人工打开验收'
     ]
   };
-  writeUtf8(manifestPath, JSON.stringify(manifest, null, 2));
-
   // 生成符合 VerificationBundle 契约的验证证据。
   const limitations = manifest.limitations;
   const bundle = buildVerificationBundle({
@@ -688,6 +682,8 @@ function generate(opts, cwd) {
     generatedAt: manifest.generatedAt,
     checks: buildChecks({
       validatePassed: true,
+      fixedPreviewParity,
+      fixedMaterial,
       clientVerified: false,
       lcscMapped: partsFor(template.id).filter((part) => part.lcsc).length
     }),
@@ -695,7 +691,15 @@ function generate(opts, cwd) {
     limitations
   });
   assertValid(loadSchema('verification-bundle'), bundle, 'VerificationBundle');
-  writeUtf8(path.join(packageDir, 'verification.json'), JSON.stringify(bundle, null, 2));
+  const reportPath = path.join(packageDir, 'verification.json');
+  writeUtf8(reportPath, JSON.stringify(bundle, null, 2));
+  const reportBytes = fs.readFileSync(reportPath);
+  manifest.verificationReport = {
+    path: 'verification.json',
+    bytes: reportBytes.length,
+    sha256: crypto.createHash('sha256').update(reportBytes).digest('hex')
+  };
+  writeUtf8(manifestPath, JSON.stringify(manifest, null, 2));
 
   createZip(packageDir, zipPath);
 

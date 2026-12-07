@@ -9,6 +9,8 @@ COPY src/ ./src/
 COPY contracts/ ./contracts/
 COPY test/ ./test/
 COPY scripts/reproduce.js ./scripts/reproduce.js
+COPY scripts/verify-admission.js ./scripts/verify-admission.js
+COPY scripts/verify-preview-package.js ./scripts/verify-preview-package.js
 COPY vendor/easyeda-eprj3-skill/ ./vendor/easyeda-eprj3-skill/
 COPY vendor/easyeda-format-skill/ ./vendor/easyeda-format-skill/
 COPY ["docs/复现指南.md", "docs/verification.md", "./docs/"]

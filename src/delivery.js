@@ -44,7 +44,9 @@ function assertAutomationCeiling(level) {
  * 未执行的检查必须标 not_run，人工项必须标 manual_required，
  * 不允许用 pass 冒充没做的事。
  */
-function buildChecks({ validatePassed, clientVerified, lcscMapped = 0 }) {
+function buildChecks({ validatePassed, clientVerified, lcscMapped = 0, fixedPreviewParity, fixedMaterial }) {
+  const matched = fixedPreviewParity?.status === 'MATCH_FIXED_PARITY' &&
+    Number.isSafeInteger(fixedPreviewParity.endpoints) && fixedPreviewParity.endpoints > 0;
   return [
     {
       id: 'format.validate',
@@ -56,6 +58,23 @@ function buildChecks({ validatePassed, clientVerified, lcscMapped = 0 }) {
         : '上游 validate.js 未通过。',
       evidence: ['manifest.json#operations']
     },
+    ...(matched ? [{
+      id: 'preview.parity',
+      title: '原理图和 PCB 接线对得上',
+      status: 'pass',
+      automated: true,
+      detail: '已核对 ' + fixedPreviewParity.endpoints + ' 个引脚与焊盘；这不是电气规则或实物检查。',
+      evidence: ['manifest.json#fixedPreviewParity']
+    }] : []),
+    ...(fixedMaterial?.status === 'MATCH_FIXED_MATERIAL' &&
+      Number.isSafeInteger(fixedMaterial.components) && fixedMaterial.components > 0 ? [{
+      id: 'preview.material',
+      title: '原理图的器件和物料清单对得上',
+      status: 'pass',
+      automated: true,
+      detail: '已核对 ' + fixedMaterial.components + ' 个带编号器件；不代表已核库存、采购或器件实际性能。',
+      evidence: ['manifest.json#fixedMaterial']
+    }] : []),
     {
       id: 'client.parse',
       title: '嘉立创 EDA 能真实打开并解析',

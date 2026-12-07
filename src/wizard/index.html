@@ -211,7 +211,7 @@
 const $ = (id) => document.getElementById(id);
 
 const state = {
-  sessionId: null, step: 1, pro: false,
+  sessionId: null, step: 1, pro: false, editing: false,
   idea: '', questions: [], answers: {}, detected: [], degradation: null,
   options: [], unmet: [], blocked: null, preview: null, result: null,
   busy: false, busyText: '', error: '', serverDown: null
@@ -283,7 +283,8 @@ function viewIdea(){
   <div class="card">
     <h1>你想做一个什么？</h1>
     <p class="lead">用大白话说就行，不用懂电路。比如想让它干什么、给谁用、放哪儿。</p>
-    <textarea id="ideaInput" maxlength="600" placeholder="比如：我想做个小小的指示灯板，插上 5V 电源就亮，用来确认设备有没有通电。">${esc(state.idea)}</textarea>
+    ${state.editing ? `<div class="note warn"><b>正在修改这次需求</b>提交修改后，旧下载链接会失效，已经生成的文件会保留。</div>` : ''}
+    <textarea id="ideaInput" placeholder="比如：我想做个小小的指示灯板，插上 5V 电源就亮，用来确认设备有没有通电。">${esc(state.idea)}</textarea>
     <div class="count"><span id="charCount">${state.idea.length}</span> / 600</div>
     <div class="samples">
       <span class="label">没想好？试试：</span>
@@ -291,7 +292,7 @@ function viewIdea(){
       <button class="sample" data-sample="我想做一个滤波电路，把信号里刺耳的高频噪声去掉，要能接输入和输出。">滤掉杂音</button>
     </div>
     <div class="actions">
-      <button class="primary" id="beginBtn" ${state.busy?'disabled':''}>开始做</button>
+      <button class="primary" id="beginBtn" ${state.busy?'disabled':''}>${state.editing?'提交修改':'开始做'}</button>
     </div>
     ${busyBlock()}${errBlock()}
   </div>`;
@@ -322,7 +323,7 @@ function viewQuestions(){
     ${d ? `<div class="note warn"><b>我没完全听懂你的想法</b>${esc(d.reason)}${esc(d.supported)}${esc(d.action)}</div>` : ''}
     ${qs}
     <div class="actions">
-      <button class="plain" data-go="1">返回改想法</button>
+      <button class="plain" data-edit-idea>返回改想法</button>
       <span class="spacer"></span>
       <button class="primary" id="answersBtn" ${state.busy?'disabled':''}>下一步</button>
     </div>
@@ -362,7 +363,7 @@ function viewOptions(){
 
   const unmetNote = state.unmet.length ? `
     <div class="note warn">
-      <b>有两件事我做不到，先跟你说清楚</b>
+      <b>当前无法满足的要求</b>
       ${state.unmet.map(u => '· ' + esc(u.message)).join('<br>')}
     </div>` : '';
 
@@ -374,8 +375,8 @@ function viewOptions(){
 
   return `
   <div class="card">
-    <h1>我找到一个能做的方案</h1>
-    <p class="lead">下面这套对应真实能画出来的电路，不是示意图。</p>
+    <h1>${usable.length?'我找到一个能做的方案':'当前没有可生成的方案'}</h1>
+    <p class="lead">${usable.length?'下面这套对应真实能画出来的电路，不是示意图。':'修改需求后，可以重新查找已验证的方案。'}</p>
     ${unmetNote}${blockedNote}
   </div>
   ${usable.map(planCard).join('')}
@@ -458,15 +459,22 @@ function viewResult(){
     </div>
 
     <div class="dl">
-      <a href="/api/download/${id}/zip">
+      <a href="/api/download/${id}/zip?revision=${r.generation}">
         <span class="ic">📦</span>
         <span><b>下载完整工程包</b><small>ZIP 压缩包，解压后用嘉立创 EDA 专业版 V4.1+ 打开</small></span>
       </a>
-      <a href="/api/download/${id}/eprj3">
+      <a href="/api/download/${id}/eprj3?revision=${r.generation}">
         <span class="ic">📄</span>
         <span><b>只下载工程文件</b><small>${esc(r.projectName)}.eprj3</small></span>
       </a>
     </div>
+
+    <div class="note"><b>工程版本：revision ${esc(String(r.generation))}</b> · 未实机打开 / 不用于生产</div>
+    <p>本版原始文件：
+      <a href="/api/artifact/${id}/verification.json?revision=${r.generation}" download="verification.json">下载检查记录（verification.json）</a> ·
+      <a href="/api/artifact/${id}/BOM.csv?revision=${r.generation}" download="BOM.csv">下载器件清单（BOM.csv）</a>
+    </p>
+    <p><a href="/api/download/${id}/receipt?revision=${r.generation}" download="delivery-receipt.json">保存工程核验记录</a> · 用来核对下载文件，不是电气通过证明。</p>
 
     <details>
       <summary>检查了哪些、哪些还没做（${passed} 项通过，${pending} 项未做）</summary>
@@ -495,6 +503,7 @@ function viewResult(){
     ${r.unmet.length ? `<div class="note warn"><b>这次没做到的部分</b>${r.unmet.map(u=>'· '+esc(u.message)).join('<br>')}</div>` : ''}
 
     <div class="actions">
+      <button class="plain" data-edit-idea>修改这次需求</button>
       <button class="plain" data-go="1">再做一个新的</button>
     </div>
     ${errBlock()}
@@ -552,6 +561,7 @@ function bind(){
         state.sessionId = s.session.id;
       }
       const r = await api('/api/idea', { sessionId: state.sessionId, idea: text, inputMode: state.pro ? 'pro' : 'novice' });
+      state.editing = false;
       state.idea = text;
       state.questions = r.questions;
       state.detected = r.detected;
@@ -593,13 +603,28 @@ function bind(){
     }, '正在画电路图、排板子，请稍等十几秒……');
   };
 
+  function clearDownstream() {
+    state.result = null; state.preview = null;
+    state.options = []; state.answers = {}; state.unmet = []; state.blocked = null;
+    state.degradation = null; state.questions = []; state.detected = [];
+  }
+  document.querySelectorAll('[data-edit-idea]').forEach(b => b.onclick = () => {
+    if (state.busy) return;
+    clearDownstream();
+    state.error = '';
+    state.editing = true;
+    state.step = 1;
+    render();
+    $('ideaInput')?.focus();
+  });
   document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
     const n = Number(b.dataset.go);
     state.error = '';
     if (n === 1) {
-      state.sessionId = null; state.result = null; state.preview = null;
-      state.options = []; state.answers = {}; state.unmet = []; state.blocked = null;
-      state.degradation = null; state.questions = []; state.detected = [];
+      state.sessionId = null;
+      state.idea = '';
+      state.editing = false;
+      clearDownstream();
     }
     state.step = n;
     render();

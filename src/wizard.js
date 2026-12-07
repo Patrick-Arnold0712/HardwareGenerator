@@ -14,6 +14,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 
 const { TEMPLATES, matchTemplates, generate, slugify, partsFor } = require('./generate.js');
+const { templateRequirementIssue, requirementAdmission } = require('./template-requirements.js');
 const { assertValid } = require('./schema.js');
 const { LEVEL_LABELS } = require('./delivery.js');
 
@@ -121,6 +122,7 @@ function createSession() {
     createdAt: new Date().toISOString(),
     step: 1,
     idea: '',
+    originalIdea: '',
     matches: [],
     templateId: null,
     answers: {},
@@ -141,6 +143,7 @@ function getSession(id) {
 }
 
 class UserError extends Error {}
+class DeliveryConflict extends Error {}
 
 function publicSession(session) {
   return {
@@ -157,12 +160,28 @@ function publicSession(session) {
 
 // ---- 步骤 1 -> 2 ----------------------------------------------------------
 
+function requirementIssue(session, templateId) {
+  return templateRequirementIssue(session.originalIdea, templateId);
+}
+
 function submitIdea(session, rawText, inputMode) {
-  const idea = String(rawText || '').trim();
+  const originalIdea = String(rawText || '');
+  const idea = originalIdea.trim();
   if (idea.length < 4) throw new UserError('再多说一点：你想让它帮你完成什么？');
 
-  session.idea = idea.slice(0, 600);
-  session.matches = matchTemplates(session.idea).map((t) => t.id);
+  if (idea.length > 600) {
+    // Do not allow an older selection to generate after a rejected replacement.
+    Object.assign(session, { step: 1, originalIdea: '', idea: '', templateId: null,
+      chosenOptionId: null, result: null, matches: [], options: [], answers: {},
+      unmet: [], brief: null, projectName: null });
+    throw new UserError('需求超过 600 个字符长度单位，请缩短说明并保留所有必要条件；本次没有提交。');
+  }
+  session.originalIdea = originalIdea;
+  session.idea = idea;
+  const block = requirementIssue(session)?.message;
+  session.templateId = null;
+  session.chosenOptionId = null;
+  session.matches = block ? [] : matchTemplates(session.idea).map((t) => t.id);
   session.inputMode = inputMode === 'pro' ? 'pro' : 'novice';
   session.answers = {};
   session.options = [];
@@ -185,10 +204,15 @@ function submitIdea(session, rawText, inputMode) {
 
   return {
     session: publicSession(session),
+    requirementAdmission: requirementAdmission(originalIdea),
     questions: QUESTIONS,
     detected: session.matches,
     // 未匹配时明确告知，而不是静默套模板。
-    degradation: session.matches.length
+    degradation: block ? {
+      reason: block,
+      supported: '当前只支持「5V LED 指示灯」和「RC 低通滤波器」两类。',
+      action: '请返回修改需求。'
+    } : session.matches.length
       ? null
       : {
         reason: '这句话没有命中任何已验证模板。',
@@ -235,7 +259,11 @@ function answerQuestions(session, rawAnswers) {
 
   const { candidates, unmet } = resolveCandidates(answers);
   // purpose=auto 时回退到需求文本的匹配结果。
-  let ids = candidates.length ? candidates : session.matches;
+  const idsToReview = candidates.length ? candidates : session.matches;
+  const issue = requirementIssue(session, idsToReview.includes('5v-led-indicator') ? '5v-led-indicator' : null);
+  if (issue) unmet.push({ id: issue.id, message: issue.message });
+  const ids = issue ? [] : idsToReview;
+  session.templateId = null;
 
   session.answers = answers;
   session.unmet = unmet;
@@ -302,6 +330,8 @@ function buildOptions(templateIds, unmet) {
 
 function chooseOption(session, optionId) {
   if (session.step < 3) throw new UserError('请先回答澄清问题。');
+  const block = requirementIssue(session, optionId)?.message;
+  if (block && optionId !== 'unsupported') throw new UserError(block);
   const option = session.options.find((item) => item.id === optionId);
   if (!option) throw new UserError(`未知方案：${optionId}`);
 
@@ -309,10 +339,12 @@ function chooseOption(session, optionId) {
 
   if (!option.canGenerate) {
     session.step = 3;
+    session.templateId = null;
+    session.result = null;
     return {
       session: publicSession(session),
       blocked: true,
-      message: '这个方案无法自动生成。',
+      message: block || '这个方案无法自动生成。',
       detail: [
         '当前版本只有两个固定模板，没有通用电路编译器。',
         '能真实生成的是：「5V LED 指示灯板」和「RC 低通滤波器板」。',
@@ -371,13 +403,18 @@ function parseBomPlain(parts, templateId) {
 // ---- 步骤 4 -> 5（真实生成） ----------------------------------------------
 
 function generateFromSession(session, outRoot, opts = {}) {
+  const issue = requirementIssue(session, session.templateId);
+  if (issue) throw new UserError(issue.message);
   if (session.step < 4) throw new UserError('请先选择方案。');
   if (!session.templateId) throw new UserError('当前方案不可生成。');
 
   const template = TEMPLATES[session.templateId];
   const rawName = String(opts.projectName || session.projectName || template.defaultName);
   const projectName = slugify(rawName, template.defaultName);
-  const outDir = path.join(outRoot, session.id);
+  const generation = (session.generation || 0) + 1;
+  const outDir = generation === 1
+    ? path.join(outRoot, session.id)
+    : path.join(outRoot, session.id, 'revision-' + generation);
 
   // 需求文本带上用户原话，保证生成物里可追溯。
   const input = session.idea || template.requirementText;
@@ -392,6 +429,7 @@ function generateFromSession(session, outRoot, opts = {}) {
     force: true
   }, ROOT);
 
+  session.generation = generation;
   session.projectName = projectName;
   session.step = 5;
 
@@ -401,7 +439,20 @@ function generateFromSession(session, outRoot, opts = {}) {
     ? JSON.parse(fs.readFileSync(bundlePath, 'utf8'))
     : null;
 
+  const hashFile = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const deliveryReceipt = {
+    version: 'hg-preview-delivery/1',
+    sessionId: session.id,
+    generation,
+    template: template.id,
+    requestSHA256: generated.manifest.requirementAdmission.inputSHA256,
+    manifestSHA256: hashFile(path.join(generated.packageDir, 'manifest.json')),
+    zipSHA256: hashFile(generated.zipPath),
+    engineeringStatus: 'UNKNOWN'
+  };
   session.result = {
+    generation,
+    deliveryReceipt,
     projectName,
     templateId: session.templateId,
     title: template.title,
@@ -410,6 +461,7 @@ function generateFromSession(session, outRoot, opts = {}) {
     generatedAt: generated.manifest.generatedAt,
     artifacts: generated.manifest.artifacts,
     verification: generated.manifest.verification,
+    verificationReport: generated.manifest.verificationReport,
     limitations: generated.manifest.limitations,
     deliveryStatus: bundle ? bundle.deliveryStatus : null,
     deliveryLabel: bundle ? (LEVEL_LABELS[bundle.deliveryStatus] || bundle.deliveryStatus) : null,
@@ -457,8 +509,20 @@ function readBody(req, limit = 1024 * 256) {
   });
 }
 
-function sendFile(res, file, type, downloadName) {
-  const data = fs.readFileSync(file);
+function sendFile(res, file, type, downloadName, expectedSHA256) {
+  let data;
+  try {
+    data = fs.readFileSync(file);
+  } catch (error) {
+    if (expectedSHA256 && error.code === 'ENOENT') {
+      throw new DeliveryConflict('此文件已缺失，与生成原件不一致。请重新生成后下载。');
+    }
+    throw error;
+  }
+  // 校验和发送使用同一缓冲区，不在校验后重新打开文件。
+  if (expectedSHA256 && crypto.createHash('sha256').update(data).digest('hex') !== expectedSHA256) {
+    throw new DeliveryConflict('此文件与生成原件不一致。请重新生成后下载。');
+  }
   const headers = {
     'content-type': type,
     'content-length': data.length,
@@ -473,11 +537,22 @@ function sendFile(res, file, type, downloadName) {
 }
 
 function safeArtifact(session, relative) {
+  if (path.posix.isAbsolute(relative) || path.win32.isAbsolute(relative) || relative.includes('\\')) {
+    throw new UserError('非法路径');
+  }
   const base = session.result.packageDir;
   const target = path.resolve(base, relative);
   const rel = path.relative(base, target);
   if (rel.startsWith('..') || path.isAbsolute(rel)) throw new UserError('非法路径');
   return target;
+}
+
+function requireResultRevision(session, url) {
+  if (!session.result) throw new UserError('还没有生成工程包。');
+  const versions = url.searchParams.getAll('revision');
+  if (versions.length !== 1) throw new UserError('请从结果页打开带工程版本的链接。');
+  if (versions[0] !== String(session.result.generation))
+    throw new UserError('这份工程结果已过期，请回到最新结果页。');
 }
 
 async function handle(req, res, outRoot) {
@@ -524,13 +599,20 @@ async function handle(req, res, outRoot) {
   if (req.method === 'GET' && route.startsWith('/api/download/')) {
     const [, , , id, kind] = route.split('/');
     const session = getSession(id);
-    if (!session.result) throw new UserError('还没有生成工程包。');
+    requireResultRevision(session, url);
+    if (kind === 'receipt') {
+      return json(res, 200, session.result.deliveryReceipt);
+    }
     if (kind === 'zip') {
-      return sendFile(res, session.result.zipPath, 'application/zip', `${session.result.projectName}-eprj3.zip`);
+      return sendFile(res, session.result.zipPath, 'application/zip', `${session.result.projectName}-eprj3.zip`,
+        session.result.deliveryReceipt.zipSHA256);
     }
     if (kind === 'eprj3') {
-      const file = safeArtifact(session, `${session.result.projectName}.eprj3`);
-      return sendFile(res, file, 'application/octet-stream', `${session.result.projectName}.eprj3`);
+      const name = `${session.result.projectName}.eprj3`;
+      const file = safeArtifact(session, name);
+      const declared = session.result.artifacts.find(item => item.path === name);
+      if (!declared) throw new DeliveryConflict('工程索引与生成原件不一致。请重新生成后下载。');
+      return sendFile(res, file, 'application/octet-stream', name, declared.sha256);
     }
     throw new UserError('未知下载类型');
   }
@@ -538,9 +620,15 @@ async function handle(req, res, outRoot) {
   if (req.method === 'GET' && route.startsWith('/api/artifact/')) {
     const [, , , id, ...rest] = route.split('/');
     const session = getSession(id);
-    if (!session.result) throw new UserError('还没有生成工程包。');
+    requireResultRevision(session, url);
     const relative = decodeURIComponent(rest.join('/'));
-    return sendFile(res, safeArtifact(session, relative), 'text/plain; charset=utf-8');
+    const file = safeArtifact(session, relative);
+    const name = path.relative(session.result.packageDir, file).split(path.sep).join('/');
+    const expectedSHA256 = name === 'manifest.json' ? session.result.deliveryReceipt?.manifestSHA256 :
+      name === 'verification.json' ? session.result.verificationReport?.sha256 :
+      session.result.artifacts?.find(item => item.path === name)?.sha256;
+    if (!expectedSHA256) throw new UserError('这个文件不在当前版本的交付清单中。');
+    return sendFile(res, file, 'text/plain; charset=utf-8', undefined, expectedSHA256);
   }
 
   return json(res, 404, { error: 'not found' });
@@ -549,7 +637,7 @@ async function handle(req, res, outRoot) {
 function createServer(outRoot = DEFAULT_OUT) {
   return http.createServer((req, res) => {
     handle(req, res, outRoot).catch((error) => {
-      const status = error instanceof UserError ? 400 : 500;
+      const status = error instanceof DeliveryConflict ? 409 : error instanceof UserError ? 400 : 500;
       if (status === 500) console.error(error);
       json(res, status, { error: error.message || String(error) });
     });

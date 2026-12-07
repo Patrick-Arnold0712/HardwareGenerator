@@ -204,9 +204,10 @@ return {
     };
     fs.writeFileSync(path.join(packageDir, 'verification', 'result.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
 
-    // 把客户端回读结果回写到 VerificationBundle，避免"验证过了但证据里还是 not_run"。
+    // 已绑定原始生成报告的工程只追加客户端证据，不改写生成时的快照。
+    // 未绑定的旧工程保留兼容路径。
     const bundlePath = path.join(packageDir, 'verification.json');
-    if (fs.existsSync(bundlePath)) {
+    if (!Object.hasOwn(manifest, 'verificationReport') && fs.existsSync(bundlePath)) {
       try {
         const bundle = JSON.parse(fs.readFileSync(bundlePath, 'utf8'));
         const check = (bundle.checks || []).find((item) => item.id === 'client.parse');
